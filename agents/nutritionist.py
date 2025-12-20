@@ -1,32 +1,25 @@
 from itertools import combinations
-from core.llm import OllamaLLM
-
-llm = OllamaLLM()
-
 
 class NutritionistAgent:
-    def __init__(self, max_candidates=200):
+    def __init__(self, max_candidates=100, meal_pool_limit=30, snack_pool_limit=20):
         """
-        max_candidates: number of recipes to consider when generating combinations
+        Fully Python-based, rule-driven NutritionistAgent (optimized)
+        max_candidates: maximum number of meal plans to return
+        meal_pool_limit / snack_pool_limit: limit number of recipes for combination generation
         """
-        self.name = "Nutritionist"
         self.max_candidates = max_candidates
+        self.meal_pool_limit = meal_pool_limit
+        self.snack_pool_limit = snack_pool_limit
 
-    def _filter_recipes(self, user_profile, recipes):
-        """
-        Filters recipes based on diet, protein preference, and calorie bounds.
-        Separates meals from snacks based on calorie ranges.
-        """
+    def _filter_recipes(self, recipes, user_profile):
+        """Filter recipes based on diet, protein preference, and calorie bounds."""
         diet = user_profile.get("diet", "any").lower()
         protein_pref = user_profile.get("protein", "any").lower()
 
-        MIN_MEAL_CALORIES = 150
-        MAX_MEAL_CALORIES = 1000
-        MIN_SNACK_CALORIES = 50
-        MAX_SNACK_CALORIES = 200
+        MIN_MEAL_CALORIES, MAX_MEAL_CALORIES = 150, 1000
+        MIN_SNACK_CALORIES, MAX_SNACK_CALORIES = 50, 200
 
-        meals = []
-        snacks = []
+        meals, snacks = [], []
 
         for r in recipes:
             calories = r.get("calories_per_serving")
@@ -34,21 +27,13 @@ class NutritionistAgent:
             if calories is None or protein is None:
                 continue
 
-            labels = [
-                label.lower()
-                for label in (r.get("health_labels", []) + r.get("diet_labels", []))
-            ]
+            labels = [label.lower() for label in r.get("health_labels", []) + r.get("diet_labels", [])]
 
             # Diet filtering
-            if diet != "any":
-                if diet == "vegetarian" and "vegetarian" not in labels:
-                    continue
-                if diet == "vegan" and "vegan" not in labels:
-                    continue
-                if diet == "gluten-free" and "gluten-free" not in labels:
-                    continue
+            if diet != "any" and diet not in labels:
+                continue
 
-            # Protein preferences
+            # Protein preference
             if protein_pref == "high" and protein < 20:
                 continue
             elif protein_pref == "moderate" and protein < 12:
@@ -62,100 +47,87 @@ class NutritionistAgent:
             elif MIN_SNACK_CALORIES <= calories <= MAX_SNACK_CALORIES:
                 snacks.append(r)
 
-        # Rank by protein density (protein per calorie)
-        meals.sort(
-            key=lambda r: r["protein_per_serving"] / r["calories_per_serving"],
-            reverse=True,
-        )
-        snacks.sort(
-            key=lambda r: r["protein_per_serving"] / r["calories_per_serving"],
-            reverse=True,
-        )
+        # Sort by protein density
+        meals.sort(key=lambda r: r["protein_per_serving"] / r["calories_per_serving"], reverse=True)
+        snacks.sort(key=lambda r: r["protein_per_serving"] / r["calories_per_serving"], reverse=True)
 
-        return meals[:self.max_candidates], snacks[:self.max_candidates]
+        return meals, snacks
 
-    def _select_combinations(self, meals, snacks, user_profile):
+    def _generate_combinations(self, meals, snacks, user_profile):
         """
-        Select 2–3 meals + 2 snacks aiming to match daily calorie target within ±200 kcal.
-        Chooses the combo with highest total protein.
+        Generate meal plan combinations efficiently using limited top pools.
+        Uses indices to save memory.
         """
         calorie_target = user_profile.get("calories_per_day", 2000)
-        calorie_margin = 200
-        MIN_MEALS = 2
-        MAX_MEALS = 3
+        MIN_MEALS, MAX_MEALS = 2, 3
         SNACK_COUNT = 2
+        CALORIE_MARGIN = 250
 
-        best_valid_combo = None
-        best_fallback_combo = None
+        # Limit pools to avoid combinatorial explosion
+        top_meals = meals[:self.meal_pool_limit]
+        top_snacks = snacks[:self.snack_pool_limit]
+
+        candidate_plans = []
+        plan_id = 0
 
         for n in range(MIN_MEALS, MAX_MEALS + 1):
-            for meal_combo in combinations(meals, n):
-                for snack_combo in combinations(snacks, SNACK_COUNT):
-                    combo = list(meal_combo + snack_combo)
-                    total_calories = sum(r["calories_per_serving"] for r in combo)
-                    total_protein = sum(r["protein_per_serving"] for r in combo)
+            for meal_combo in combinations(range(len(top_meals)), n):
+                for snack_combo in combinations(range(len(top_snacks)), SNACK_COUNT):
+                    combo_indices = list(meal_combo) + list(snack_combo)
+                    total_calories = sum(
+                        top_meals[i]["calories_per_serving"] if i < len(top_meals)
+                        else top_snacks[i - len(top_meals)]["calories_per_serving"]
+                        for i in combo_indices
+                    )
 
-                    # Check if combo is within ±200 kcal
-                    if calorie_target - calorie_margin <= total_calories <= calorie_target + calorie_margin:
-                        if (
-                            best_valid_combo is None
-                            or total_protein > best_valid_combo[2]
-                        ):
-                            best_valid_combo = (combo, total_calories, total_protein)
+                    # Skip if outside calorie margin
+                    if not (calorie_target - CALORIE_MARGIN <= total_calories <= calorie_target + CALORIE_MARGIN):
+                        continue
 
-                    # Always track fallback combo (closest to target)
-                    if best_fallback_combo is None:
-                        best_fallback_combo = (combo, total_calories, total_protein)
-                    else:
-                        fallback_score_current = abs(calorie_target - best_fallback_combo[1])
-                        fallback_score_new = abs(calorie_target - total_calories)
-                        if (
-                            fallback_score_new < fallback_score_current
-                            or (
-                                fallback_score_new == fallback_score_current
-                                and total_protein > best_fallback_combo[2]
-                            )
-                        ):
-                            best_fallback_combo = (combo, total_calories, total_protein)
+                    total_protein = sum(
+                        top_meals[i]["protein_per_serving"] if i < len(top_meals)
+                        else top_snacks[i - len(top_meals)]["protein_per_serving"]
+                        for i in combo_indices
+                    )
 
-        # Return valid combo if found, else fallback
-        return best_valid_combo or best_fallback_combo or ([], 0, 0)
+                    # Nutrition score: protein density * closeness to calorie target
+                    calorie_score = max(0, 1 - abs(total_calories - calorie_target) / calorie_target)
+                    protein_score = total_protein / total_calories
+                    total_score = calorie_score * protein_score
 
-    def _format_recipes_for_prompt(self, recipes):
-        """Formats recipes for the LLM prompt."""
-        return "\n".join(
-            f"- {r['name']} ({round(r['calories_per_serving'])} kcal, {round(r['protein_per_serving'], 1)}g protein)"
-            for r in recipes
-        )
+                    candidate_plans.append({
+                        "plan_id": f"plan_{plan_id}",
+                        "meal_indices": meal_combo,
+                        "snack_indices": snack_combo,
+                        "total_calories": total_calories,
+                        "total_protein": total_protein,
+                        "nutrition_score": total_score
+                    })
+                    plan_id += 1
+
+        # Sort by nutrition score
+        candidate_plans.sort(key=lambda p: p["nutrition_score"], reverse=True)
+
+        # Attach full JSON only for top N plans
+        top_plans = []
+        for plan in candidate_plans[:self.max_candidates]:
+            meals_list = [top_meals[i] for i in plan["meal_indices"]]
+            snacks_list = [top_snacks[i] for i in plan["snack_indices"]]
+            top_plans.append({
+                "plan_id": plan["plan_id"],
+                "meals": meals_list,
+                "snacks": snacks_list,
+                "total_calories": plan["total_calories"],
+                "total_protein": plan["total_protein"],
+                "nutrition_score": plan["nutrition_score"]
+            })
+
+        return top_plans
 
     def evaluate(self, user_profile, recipes):
-        meals, snacks = self._filter_recipes(user_profile, recipes)
-        selected_recipes, total_calories, total_protein = self._select_combinations(meals, snacks, user_profile)
+        """Return top-ranked meal plans with full recipe JSON."""
+        meals, snacks = self._filter_recipes(recipes, user_profile)
+        if not meals or not snacks:
+            return []
 
-        if not selected_recipes:
-            return "Based on your dietary needs, I could not find suitable meals."
-
-        recipe_text = self._format_recipes_for_prompt(selected_recipes)
-        prompt = f"""
-You are a certified nutritionist. User profile:
-- Daily calorie target: {user_profile.get('calories_per_day', 'Not specified')} kcal
-- Diet: {user_profile.get('diet', 'any')}
-- Protein preference: {user_profile.get('protein', 'any')}
-
-Available meals and snacks:
-{recipe_text}
-
-TASK: Recommend 2–3 meals and 2 snacks for this user that together are within ±200 kcal of their daily target.
-
-RULES:
-- Do NOT include code or JSON
-- Do NOT explain your reasoning step-by-step
-- Write in clear, friendly English
-- Mention calories and protein for each recommended meal/snack
-- Include the total calories and total protein at the end, using the actual sums:
-Total calories: {round(total_calories)} kcal
-Total protein: {round(total_protein, 1)} g
-- Start your answer with: "Based on your dietary needs..."
-"""
-        recommendation = llm.generate(prompt)
-        return recommendation
+        return self._generate_combinations(meals, snacks, user_profile)

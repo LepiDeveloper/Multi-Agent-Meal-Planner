@@ -1,24 +1,43 @@
-import json
-from core.llm import OllamaLLM
 from agents.nutritionist import NutritionistAgent
+from agents.budget import BudgetAgent
 
-# Load recipes
-with open("C:/Users/lexco/PycharmProjects/agents/data/recipes.json", "r", encoding="utf-8") as f:
-    recipes = json.load(f)
 
-# Initialize LLM and agent
-llm = OllamaLLM()
-agent = NutritionistAgent(max_candidates=50)
+def generate_weekly_plan(user_profile, recipes, budget_limit):
+    """
+    Generates weekly meal plans using:
+    1. NutritionistAgent (rule-based, nutrition-first)
+    2. BudgetAgent (deterministic pricing + value ranking)
 
-# Test user profile
-user_profile = {
-    "calories_per_day": 2500,
-    "diet": "gluten-free",
-    "protein": "high"
-}
+    Returns:
+        dict: {
+            "nutrition_ranked": [...],
+            "budget_ranked": [...]
+        }
+    """
 
-# Get recommendation from agent
-recommendation = agent.evaluate(user_profile, recipes)
+    # Initialize agents
+    nutritionist = NutritionistAgent(max_candidates=100)
+    budget_agent = BudgetAgent()
 
-print("\nNutritionistAgent output:\n")
-print(recommendation)
+    # Step 1: Nutritionist generates and ranks candidate plans
+    candidate_plans = nutritionist.evaluate(user_profile, recipes)
+
+    if not candidate_plans:
+        return {
+            "nutrition_ranked": [],
+            "budget_ranked": []
+        }
+
+    # Already sorted by nutrition_score
+    nutrition_ranked = candidate_plans
+
+    # Step 2: BudgetAgent filters and ranks by value under budget
+    budget_ranked = budget_agent.evaluate(
+        candidate_plans=candidate_plans,
+        budget_limit=budget_limit
+    )
+
+    return {
+        "nutrition_ranked": nutrition_ranked,
+        "budget_ranked": budget_ranked
+    }

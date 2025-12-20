@@ -1,9 +1,11 @@
-
 import json
 from core.tasks import generate_weekly_plan
 
-# Load recipes from JSON
-with open("C:/Users/lexco/PycharmProjects/agents/data/recipes.json", "r") as f:
+# Load recipes with prices
+with open(
+    "C:/Users/lexco/PycharmProjects/agents/data/recipes_with_prices.json",
+    "r", encoding="utf-8"
+) as f:
     recipes = json.load(f)
 
 user_profile = {
