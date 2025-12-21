@@ -27,17 +27,8 @@ users = [
             "diet": "vegetarian",
             "protein": "medium"
         },
-        "budget_limit": 1000
+        "budget_limit": 400
     },
-    {
-        "name": "User 3",
-        "profile": {
-            "calories_per_day": 2500,
-            "diet": "none",
-            "protein": "high"
-        },
-        "budget_limit": 150
-    }
 ]
 
 # Generate meal plans for each user
