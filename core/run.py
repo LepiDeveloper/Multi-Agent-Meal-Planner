@@ -18,7 +18,7 @@ users = [
             "diet": "gluten-free",
             "protein": "high"
         },
-        "budget_limit": 50
+        "budget_limit": 100
     },
     {
         "name": "User 2",
@@ -27,7 +27,7 @@ users = [
             "diet": "vegetarian",
             "protein": "medium"
         },
-        "budget_limit": 45
+        "budget_limit": 1000
     },
     {
         "name": "User 3",
@@ -36,7 +36,7 @@ users = [
             "diet": "none",
             "protein": "high"
         },
-        "budget_limit": 60
+        "budget_limit": 150
     }
 ]
 

@@ -3,58 +3,46 @@ class BudgetAgent:
         self.name = "BudgetAgent"
 
     def get_recipe_price(self, recipe):
-        """
-        Returns deterministic price per serving.
-        Returns None if price is missing or invalid.
-        """
+        """Return price per serving; None if missing or invalid."""
         price = recipe.get("price_per_serving_usd")
         if isinstance(price, (int, float)) and price > 0:
             return price
         return None
 
-    def evaluate(self, candidate_plans, budget_limit):
+    def rank_daily_plans(self, daily_plans: list, soft_daily_limit: float = None) -> list:
         """
-        Filters and ranks meal plans by value under budget.
-
-        value_score = nutrition_score / total_cost
-
-        Plans containing any zero-priced or missing-priced recipes
-        are treated as invalid and excluded.
+        Filters and ranks daily plans by cost efficiency.
+        Each plan has 'total_cost' computed as sum of recipe prices.
+        If soft_daily_limit is set, plans above it are penalized but not discarded.
         """
-        ranked_plans = []
+        ranked = []
 
-        for plan in candidate_plans:
+        for plan in daily_plans:
             total_cost = 0.0
-            invalid_plan = False
+            valid = True
 
             for recipe in plan.get("meals", []) + plan.get("snacks", []):
                 price = self.get_recipe_price(recipe)
-
                 if price is None:
-                    invalid_plan = True
+                    valid = False
                     break
-
                 total_cost += price
 
-            if invalid_plan:
+            if not valid:
                 continue
 
-            plan["total_cost_usd"] = round(total_cost, 2)
+            plan["total_cost"] = round(total_cost, 2)
 
-            if total_cost > budget_limit:
-                continue
+            # Apply soft daily limit: small penalty for exceeding it
+            if soft_daily_limit is not None and total_cost > soft_daily_limit:
+                # Reduce the score proportionally to the excess
+                excess_ratio = (total_cost - soft_daily_limit) / soft_daily_limit
+                plan["value_score"] = plan.get("nutrition_score", 0) / (1 + excess_ratio)
+            else:
+                plan["value_score"] = plan.get("nutrition_score", 0) / total_cost
 
-            nutrition_score = plan.get("nutrition_score", 0)
+            ranked.append(plan)
 
-            plan["value_score"] = (
-                nutrition_score / total_cost
-            )
-
-            ranked_plans.append(plan)
-
-        ranked_plans.sort(
-            key=lambda p: p["value_score"],
-            reverse=True
-        )
-
-        return ranked_plans
+        # Sort descending by value_score (higher is better)
+        ranked.sort(key=lambda p: p["value_score"], reverse=True)
+        return ranked

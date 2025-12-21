@@ -3,21 +3,35 @@ from core.llm import OllamaLLM
 
 
 class SchedulerAgent:
+    """
+    Responsible ONLY for:
+    - Assigning daily plans to days
+    - Aggregating ingredients
+    - Computing weekly cost
+    - Formatting output for the end user
+
+    Assumes input daily plans are already valid.
+    """
+
     def __init__(self, days=7, llm=None):
-        self.name = "Scheduler"
+        self.name = "SchedulerAgent"
         self.days = days
         self.llm = llm or OllamaLLM()
 
-    # ----------------------------
-    # Deterministic logic
-    # ----------------------------
+    # --------------------------------------------------
+    # Structural helpers
+    # --------------------------------------------------
+
     def _assign_days(self, daily_plans):
-        """
-        Assigns one full meal plan per day.
-        """
+        if len(daily_plans) != self.days:
+            raise ValueError(
+                f"Scheduler requires exactly {self.days} daily plans, "
+                f"got {len(daily_plans)}"
+            )
+
         return {
             f"Day {i + 1}": daily_plans[i]
-            for i in range(min(self.days, len(daily_plans)))
+            for i in range(self.days)
         }
 
     def _aggregate_ingredients(self, weekly_schedule):
@@ -26,39 +40,48 @@ class SchedulerAgent:
         for plan in weekly_schedule.values():
             for recipe in plan.get("meals", []) + plan.get("snacks", []):
                 for ing in recipe.get("ingredients", []):
-                    name = ing["food"]
+                    name = ing.get("food")
                     qty = ing.get("quantity", 1)
-                    shopping[name] += qty
+
+                    if not name:
+                        continue
+
+                    shopping[name] += float(qty)
 
         return dict(shopping)
 
     def _calculate_total_cost(self, weekly_schedule):
         return round(
             sum(
-                plan.get("total_cost_usd", 0)
+                plan.get("total_cost", 0.0)
                 for plan in weekly_schedule.values()
             ),
             2
         )
 
-    # ----------------------------
-    # LLM formatting (presentation only)
-    # ----------------------------
+    # --------------------------------------------------
+    # Presentation (LLM)
+    # --------------------------------------------------
+
     def _format_output(self, weekly_schedule, shopping_list, total_cost):
         day_blocks = []
 
         for day, plan in weekly_schedule.items():
-            lines = [f"{day} (Daily cost: ${plan.get('total_cost_usd', 0):.2f})"]
+            lines = [
+                f"{day} (Daily cost: ${plan['total_cost']:.2f})"
+            ]
+
             for recipe in plan.get("meals", []) + plan.get("snacks", []):
-                price = recipe.get("price_per_serving_usd", 0)
+                price = recipe.get("price_per_serving_usd", 0.0)
                 lines.append(
                     f"  - {recipe['name']} (${price:.2f}/serving)"
                 )
+
             day_blocks.append("\n".join(lines))
 
         shopping_lines = [
-            f"- {ing}: {round(qty, 2)}"
-            for ing, qty in shopping_list.items()
+            f"- {ingredient}: {round(quantity, 2)}"
+            for ingredient, quantity in shopping_list.items()
         ]
 
         prompt = f"""
@@ -72,21 +95,24 @@ Shopping List:
 
 Total Estimated Weekly Cost: ${total_cost}
 
-TASK:
-- Present this clearly for an end user
+RULES:
+- Present information clearly and concisely
 - Use headings and bullet points
-- Do NOT invent meals, ingredients, or prices
+- Do NOT invent meals, ingredients, prices, or costs
+- Do NOT alter quantities or totals
 """
 
         return self.llm.generate(prompt)
 
-    # ----------------------------
-    # Public entry point
-    # ----------------------------
+    # --------------------------------------------------
+    # Public API
+    # --------------------------------------------------
+
     def create_weekly_plan(self, daily_plans):
         """
-        daily_plans: list of full-day meal plans
+        daily_plans: list of EXACTLY `days` daily meal plans
         """
+
         if not daily_plans:
             return None
 
@@ -97,5 +123,5 @@ TASK:
         return self._format_output(
             weekly_schedule=weekly_schedule,
             shopping_list=shopping_list,
-            total_cost=total_cost
+            total_cost=total_cost,
         )

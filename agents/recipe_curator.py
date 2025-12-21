@@ -1,62 +1,63 @@
-from core.llm import OllamaLLM
-
-llm = OllamaLLM()
-
+from typing import List
 
 class RecipeCuratorAgent:
+    """
+    Curates weekly meal plans to maximize diversity.
+    Operates at the DAILY PLAN level.
+    Fully Python-based.
+    """
+
     def __init__(self):
         self.name = "RecipeCurator"
 
-    def _curate_week(self, recipes):
+    def curate_week(
+        self,
+        ranked_daily_plans: List[dict],
+        days: int = 7
+    ) -> List[dict]:
         """
-        Ensure variety by rotating meals and marking light substitutions.
-        Expects already filtered top recipes.
+        Input:
+            ranked_daily_plans: list of daily plan dicts (each with 'meals' + 'snacks')
+            days: number of days in the week
+        Output:
+            curated_week: list of exactly `days` daily plans, maximizing diversity
         """
-        week_plan = []
-        seen = set()
 
-        for i in range(7):
-            recipe = recipes[i % len(recipes)]
+        if not ranked_daily_plans:
+            return []
 
-            # Rotate variations if repeated
-            variation = recipe["name"]
-            if recipe["name"] in seen:
-                variation += " (alternate seasoning or side)"
-            seen.add(recipe["name"])
+        curated_week = []
+        used_plan_ids = set()
 
-            week_plan.append({
-                "day": i + 1,
-                "name": variation,
-                "calories": recipe.get("calories_per_serving", 0),
-                "protein": recipe.get("protein_per_serving", 0)
-            })
+        for day_idx in range(days):
+            # Pick next unused daily plan if possible
+            for plan in ranked_daily_plans:
+                plan_id = plan.get("plan_id")
+                if plan_id not in used_plan_ids:
+                    curated_week.append(plan)
+                    used_plan_ids.add(plan_id)
+                    break
+            else:
+                # If all daily plans are already used, repeat the top plan
+                curated_week.append(ranked_daily_plans[0])
 
-        return week_plan
+        return curated_week
 
-    def _format_for_prompt(self, week_plan):
+    def describe_diversity(self, curated_week: List[dict]) -> str:
         """
-        Only send meal names and light context to LLM to reduce prompt size.
+        Optional: generate a simple Python description of diversity.
+        For example, counting repeated meals across the week.
         """
-        lines = [f"Day {d['day']}: {d['name']}" for d in week_plan]
-        return "\n".join(lines)
+        meal_counts = {}
+        for day in curated_week:
+            for meal in day.get("meals", []) + day.get("snacks", []):
+                name = meal.get("name", "Unknown")
+                meal_counts[name] = meal_counts.get(name, 0) + 1
 
-    def adapt(self, selected_recipes):
-        """
-        selected_recipes should already be filtered by NutritionistAgent.get_candidates().
-        """
-        week_plan = self._curate_week(selected_recipes)
-        summary = self._format_for_prompt(week_plan)
+        repeated_meals = [name for name, count in meal_counts.items() if count > 1]
+        unique_meals = len(meal_counts) - len(repeated_meals)
 
-        prompt = f"""
-You are a professional recipe curator.
-
-Here is a 7-day meal plan:
-{summary}
-
-TASK:
-Briefly explain how this plan adds variety and avoids repetition.
-Do not list meals again.
-Write 3–5 friendly sentences for a user.
-"""
-
-        return llm.generate(prompt), week_plan
+        return (
+            f"Weekly plan contains {unique_meals} unique meals. "
+            f"Repeated meals: {', '.join(repeated_meals) if repeated_meals else 'None'}."
+        )
