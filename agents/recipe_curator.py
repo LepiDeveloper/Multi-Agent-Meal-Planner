@@ -20,7 +20,7 @@ class RecipeCuratorAgent:
             ranked_daily_plans: list of daily plan dicts (each with 'meals' + 'snacks')
             days: number of days in the week
         Output:
-            curated_week: list of exactly `days` daily plans, maximizing diversity
+            curated_week: list of exactly `days` daily plans,  maximizing diversity
         """
 
         if not ranked_daily_plans:
